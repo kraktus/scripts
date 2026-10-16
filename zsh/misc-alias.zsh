@@ -52,6 +52,39 @@ minify() {
       ;;
   esac
 }
+audio-only() {
+  if [ -z "$1" ]; then
+    echo "Usage: audio-only input.(mov|mp4|...|mkv|webm|...) [output]"
+    return 1
+  fi
+
+  input="$1"
+  ext="${${input##*.}:l}"
+
+  case "$ext" in
+    mp4|mov|avi|mkv|webm|m4v|flv|wmv|mpg|mpeg)
+      local codec
+      codec="$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of default=nw=1:nk=1 "$input")" || return 1
+      local out_ext
+      case "$codec" in
+        aac) out_ext=m4a ;;
+        mp3) out_ext=mp3 ;;
+        opus) out_ext=opus ;;
+        vorbis) out_ext=ogg ;;
+        flac) out_ext=flac ;;
+        pcm_*) out_ext=wav ;;
+        *) out_ext=mka ;;
+      esac
+      output="${2:-${input%.*}.$out_ext}"
+      ffmpeg -i "$input" -vn -c:a copy "$output"
+      ;;
+    *)
+      echo "Unsupported file type: .$ext"
+      return 1
+      ;;
+  esac
+}
+alias extract-audio="audio-only"
 # https://github.com/romkatv/powerlevel10k#weird-things-happen-after-typing-source-zshrc
 # https://stackoverflow.com/questions/56284264/recommended-method-for-reloading-zshrc-source-vs-exec#56303297
 # With exec, all (unexported) variables in your shell are lost
