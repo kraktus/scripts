@@ -19,38 +19,8 @@ alias dea="deactivate"
 alias del-venv="rm -rf venv/"
 alias lg="lazygit"
 alias ls="ls -Gp"
-minify() {
-  if [ -z "$1" ]; then
-    echo "Usage: minify input.(mov|mp4|...|png|jpg|...) [output]"
-    return 1
-  fi
-
-  input="$1"
-  ext="${${input##*.}:l}"
-
-  case "$ext" in
-    mp4|mov|avi|mkv|webm|m4v|flv|wmv|mpg|mpeg)
-      output="${2:-${input%.*}.mp4}"
-      ffmpeg -i "$input" \
-        -c:v libx264 -crf 34 -preset veryfast \
-        -vf "scale=1280:-2" \
-        -c:a aac -b:a 64k \
-        -movflags +faststart \
-        "$output"
-      ;;
-    png|jpg|jpeg|gif|bmp|tiff|tif|webp|heic|heif)
-      output="${2:-${input%.*}_minified.jpeg}"
-      magick "$input" -sampling-factor 4:4:4 -quality 10 "$output"
-      ;;
-    pdf)
-      output="${2:-${input%.*}_minified.pdf}"
-      magick -density 150 "$input" -quality 50 "$output"
-      ;;
-    *)
-      echo "Unsupported file type: .$ext"
-      return 1
-      ;;
-  esac
+minify() { # see minify.py: --bg replaces transparency when the output has no alpha
+  python3 ~/Github/scripts/bin/minify.py "$@"
 }
 audio-only() {
   if [ -z "$1" ]; then
@@ -146,6 +116,11 @@ tm() {
   else
     tmux attach-session -t "$SESSION_NAME"
   fi
+}
+secrets(){ # open the secrets folder for the current directory, creating it if needed
+    local dir="$HOME/dev/secrets/$(basename "$PWD")"
+    mkdir -p "$dir"
+    subl "$dir"
 }
 alias s-h="subl ~/.zsh_history"
 venv(){
