@@ -23,10 +23,16 @@ a naive cut would slice a line in half. Two mechanisms avoid this:
   the following cuts. Use small increments (e.g. 0.5, 1, 1.5 mm) when the
   automatic snap is disabled or not sufficient.
 
+JPEG inputs are stored as JPEG pages using the source quantization tables, so
+a compressed photo does not balloon into a much larger PDF. PNG inputs stay
+lossless by default. Use --quality to force JPEG pages (smaller) or --lossless
+to force PNG pages (larger, but no generation loss).
+
 Examples:
     pagify long-screenshot.png
     pagify long-screenshot.png -o doc.pdf --margin 10 --pad 1.5
     pagify long-screenshot.png --snap 8 --dpi 300
+    pagify long-photo.jpg --quality 80
 """
 
 from __future__ import annotations
@@ -37,12 +43,12 @@ import sys
 import tempfile
 
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import img2pdf
 import numpy as np
 
-from PIL import Image, ImageColor, ImageOps
+from PIL import Image, ImageColor, ImageOps, JpegImagePlugin
 
 #############
 # Constants #
@@ -71,6 +77,12 @@ INK_THRESHOLD = 32
 
 # Maximum number of columns sampled when scoring rows for blank gaps.
 SAMPLE_COLUMNS = 600
+
+# Inputs that are already lossy-compressed; their pages are kept as JPEG.
+JPEG_SUFFIXES = {".jpg", ".jpeg", ".jpe", ".jfif"}
+
+# Fallback JPEG quality when the source has no quantization tables to reuse.
+DEFAULT_JPEG_QUALITY = 90
 
 
 #############
@@ -107,10 +119,24 @@ def parse_page_size(value: str, landscape: bool) -> Tuple[float, float]:
     return (height, width) if landscape else (width, height)
 
 
-def load_image(path: Path, bg: Tuple[int, int, int]) -> Image.Image:
+def load_image(
+    path: Path, bg: Tuple[int, int, int]
+) -> Tuple[Image.Image, Optional[dict]]:
+    """Return the RGB image and, for JPEG inputs, its encoding parameters.
+
+    Reusing the source quantization tables keeps the generated pages close to
+    the size and quality of the original instead of recompressing blindly.
+    """
     # Tall screenshots easily exceed Pillow's decompression-bomb threshold.
     Image.MAX_IMAGE_PIXELS = None
     with Image.open(path) as opened:
+        jpeg_options = None
+        if opened.format == "JPEG" and opened.quantization:
+            jpeg_options = {"qtables": opened.quantization}
+            sampling = JpegImagePlugin.get_sampling(opened)
+            if sampling >= 0:
+                jpeg_options["subsampling"] = sampling
+
         image = ImageOps.exif_transpose(opened)
         has_alpha = image.mode in ("RGBA", "LA", "PA") or (
             image.mode == "P" and "transparency" in image.info
@@ -123,7 +149,26 @@ def load_image(path: Path, bg: Tuple[int, int, int]) -> Image.Image:
         else:
             image = image.convert("RGB")
         image.load()
-    return image
+    return image, jpeg_options
+
+
+def page_encoding(
+    input_path: Path,
+    jpeg_options: Optional[dict],
+    quality: Optional[int],
+    lossless: bool,
+) -> Tuple[str, dict]:
+    """Pick the on-disk format and Pillow options for a rendered page."""
+    use_jpeg = not lossless and (
+        quality is not None or input_path.suffix.lower() in JPEG_SUFFIXES
+    )
+    if not use_jpeg:
+        return ".png", {"optimize": True}
+    if quality is not None:
+        return ".jpg", {"quality": quality, "optimize": True}
+    if jpeg_options is not None:
+        return ".jpg", dict(jpeg_options, optimize=True)
+    return ".jpg", {"quality": DEFAULT_JPEG_QUALITY, "optimize": True}
 
 
 def row_ink(image: Image.Image, top: int, bottom: int) -> Tuple[np.ndarray, int]:
@@ -226,6 +271,15 @@ def main() -> int:
         "--bg", default="white", metavar="COLOR",
         help="colour used for transparency and page background (default: white)",
     )
+    parser.add_argument(
+        "--quality", type=int, metavar="1-100",
+        help="store pages as JPEG at this quality, even for PNG inputs "
+             "(default: reuse the source JPEG quality; PNG inputs stay lossless)",
+    )
+    parser.add_argument(
+        "--lossless", action="store_true",
+        help="always store pages losslessly as PNG, even for JPEG inputs",
+    )
     args = parser.parse_args()
 
     if not args.input.is_file():
@@ -236,6 +290,12 @@ def main() -> int:
         return 1
     if args.margin < 0 or args.pad < 0 or args.snap < 0:
         print("--margin, --pad and --snap must not be negative", file=sys.stderr)
+        return 1
+    if args.quality is not None and not 1 <= args.quality <= 100:
+        print("--quality must be between 1 and 100", file=sys.stderr)
+        return 1
+    if args.quality is not None and args.lossless:
+        print("--quality and --lossless cannot be used together", file=sys.stderr)
         return 1
 
     try:
@@ -257,10 +317,14 @@ def main() -> int:
         return 1
 
     try:
-        image = load_image(args.input, bg)
+        image, jpeg_options = load_image(args.input, bg)
     except OSError as error:
         print(f"Could not read image {args.input}: {error}", file=sys.stderr)
         return 1
+
+    page_suffix, save_options = page_encoding(
+        args.input, jpeg_options, args.quality, args.lossless
+    )
 
     scale = content_width / image.width
     if not args.upscale:
@@ -284,8 +348,8 @@ def main() -> int:
                     chunk = chunk.resize(size, Image.LANCZOS)
                 x = (page_width_px - chunk.width) // 2
                 page.paste(chunk, (x, margin_px))
-                path = Path(tmp) / f"page-{index:05d}.png"
-                page.save(path, dpi=(args.dpi, args.dpi))
+                path = Path(tmp) / f"page-{index:05d}{page_suffix}"
+                page.save(path, dpi=(args.dpi, args.dpi), **save_options)
                 paths.append(path)
 
             pagesize = (mm_to_pt(page_width_mm), mm_to_pt(page_height_mm))
