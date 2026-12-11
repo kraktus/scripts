@@ -22,6 +22,9 @@ alias ls="ls -Gp"
 minify() { # see minify.py: --bg replaces transparency when the output has no alpha
   python3 ~/Github/scripts/bin/minify.py "$@"
 }
+pagify() { # see pagify.py: split a tall image into A4 PDF pages, --pad nudges the cuts
+  ~/Github/scripts/bin/pagify.py "$@"
+}
 audio-only() {
   if [ -z "$1" ]; then
     echo "Usage: audio-only input.(mov|mp4|...|mkv|webm|...) [output]"
