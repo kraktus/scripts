@@ -18,6 +18,9 @@ eval "$(brew shellenv)"
 autoload -Uz compinit
 compinit
 
+# fzf key bindings and completion
+source <(fzf --zsh)
+
 # for scala-cli
 export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"
 # for rails/gems 

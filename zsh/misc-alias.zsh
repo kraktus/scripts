@@ -100,6 +100,11 @@ s(){
         subl $@
     fi
 }
+z() { # fuzzy-jump to a directory with fzf
+    local dir
+    dir=$(find . -type d -not -path '*/.*' 2>/dev/null | fzf --height=40% --reverse) || return
+    cd "$dir"
+}
 tm() {
 
   local SESSION_NAME=$1

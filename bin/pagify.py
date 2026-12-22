@@ -31,6 +31,7 @@ to force PNG pages (larger, but no generation loss).
 Examples:
     pagify long-screenshot.png
     pagify long-screenshot.png -o doc.pdf --margin 10 --pad 1.5
+    pagify long-screenshot.png --margin 10 --margin-top 20 --margin-bottom 15
     pagify long-screenshot.png --snap 8 --dpi 300
     pagify long-photo.jpg --quality 80
 """
@@ -247,7 +248,16 @@ def main() -> int:
     )
     parser.add_argument(
         "--margin", type=float, default=0.0, metavar="MM",
-        help="white margin on every side of the page (default: 0)",
+        help="white margin on every side of the page; default for --margin-top "
+             "and --margin-bottom (default: 0)",
+    )
+    parser.add_argument(
+        "--margin-top", type=float, default=None, metavar="MM",
+        help="white margin at the top of every page (default: --margin)",
+    )
+    parser.add_argument(
+        "--margin-bottom", type=float, default=None, metavar="MM",
+        help="white margin at the bottom of every page (default: --margin)",
     )
     parser.add_argument(
         "--pad", type=float, default=0.0, metavar="MM",
@@ -288,8 +298,14 @@ def main() -> int:
     if args.dpi <= 0:
         print("--dpi must be positive", file=sys.stderr)
         return 1
-    if args.margin < 0 or args.pad < 0 or args.snap < 0:
-        print("--margin, --pad and --snap must not be negative", file=sys.stderr)
+    margin_top = args.margin if args.margin_top is None else args.margin_top
+    margin_bottom = args.margin if args.margin_bottom is None else args.margin_bottom
+    if min(args.margin, margin_top, margin_bottom, args.pad, args.snap) < 0:
+        print(
+            "--margin, --margin-top, --margin-bottom, --pad and --snap "
+            "must not be negative",
+            file=sys.stderr,
+        )
         return 1
     if args.quality is not None and not 1 <= args.quality <= 100:
         print("--quality must be between 1 and 100", file=sys.stderr)
@@ -308,10 +324,12 @@ def main() -> int:
     page_width_px = mm_to_px(page_width_mm, args.dpi)
     page_height_px = mm_to_px(page_height_mm, args.dpi)
     margin_px = mm_to_px(args.margin, args.dpi) if args.margin else 0
+    margin_top_px = mm_to_px(margin_top, args.dpi) if margin_top else 0
+    margin_bottom_px = mm_to_px(margin_bottom, args.dpi) if margin_bottom else 0
     pad_px = mm_to_px(args.pad, args.dpi) if args.pad else 0
 
     content_width = page_width_px - 2 * margin_px
-    content_height = page_height_px - 2 * margin_px - pad_px
+    content_height = page_height_px - margin_top_px - margin_bottom_px - pad_px
     if content_width <= 0 or content_height <= 0:
         print("Margins and padding leave no room for content", file=sys.stderr)
         return 1
@@ -347,7 +365,7 @@ def main() -> int:
                     size = (dest_width, max(1, int(round(chunk.height * scale))))
                     chunk = chunk.resize(size, Image.LANCZOS)
                 x = (page_width_px - chunk.width) // 2
-                page.paste(chunk, (x, margin_px))
+                page.paste(chunk, (x, margin_top_px))
                 path = Path(tmp) / f"page-{index:05d}{page_suffix}"
                 page.save(path, dpi=(args.dpi, args.dpi), **save_options)
                 paths.append(path)
